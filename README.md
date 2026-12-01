@@ -28,7 +28,7 @@ setting, so a label you leave commented out is dropped, and with a different ins
 <!-- x-release-please-start-version -->
 ```bash
 [ -z "${ZSH_VERSION:-}" ] || setopt interactivecomments
-HM_VERSION=v0.0.2
+HM_VERSION=v0.1.0
 HM_URL=https://<endpoint>/v1/metrics
 HM_TENANT=<tenant>
 # Optional: uncomment to set. Without HM_INSTANCE the instance is the hostname (hostname -s).

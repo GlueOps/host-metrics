@@ -10,7 +10,10 @@ SINK_URL=https://127.0.0.1:14318/v1/metrics
 NE_UNIT=host-metrics-node-exporter.service
 OC_UNIT=host-metrics-otelcol.service
 INSTANCE=$(hostname -s)
-FLAGS=(--url "$SINK_URL" --tenant test-tenant --site site-label-check --env env-label-check --role role-label-check)
+FLAGS=(--url "$SINK_URL" --tenant test-tenant --job test-job --site site-label-check --env env-label-check
+    --role role-label-check --label region=region-check --label image_tag=img-1.2)
+ENV_FILE=/etc/glueops/host-metrics.env
+OC_YAML=/usr/local/lib/host-metrics/otelcol.yaml
 
 fail() { echo "  FAIL: $*" >&2; exit 1; }
 ok() { echo "  ok   $*"; }
@@ -53,7 +56,7 @@ cp "$SINK/cert.pem" /usr/local/share/ca-certificates/host-metrics-test.crt
 update-ca-certificates > /dev/null
 sink_status 200
 systemd-run --quiet --unit hm-sink -p StandardOutput=append:$SINK/log \
-    python3 /src/tests/otlp-sink.py 14318 "$SINK/cert.pem" "$SINK/key.pem" "$SINK/status" "$INSTANCE"
+    python3 /src/tests/otlp-sink.py 14318 "$SINK/cert.pem" "$SINK/key.pem" "$SINK/status" "$INSTANCE" region,image_tag
 for _ in $(seq 1 20); do curl -fs -o /dev/null -X POST --data-binary '' "$SINK_URL" && break; sleep 0.5; done
 : > "$SINK/log"
 ok "listening on $SINK_URL"
@@ -66,6 +69,16 @@ run bash install.sh install --url; expect_rc 2 "flag without a value"
 run bash install.sh install --url http://127.0.0.1:14318/v1/metrics --tenant t; expect_rc 2 "http:// url"
 run bash install.sh install --url "$SINK_URL" --tenant 'a b'; expect_rc 2 "tenant with a space"
 run bash install.sh install --url "$SINK_URL" --tenant t --site "it's"; expect_rc 2 "label with a quote"
+run bash install.sh install --url "$SINK_URL" --tenant t --job 'a b'; expect_rc 2 "job with a space"
+run bash install.sh install --url "$SINK_URL" --tenant t --label Region=x; expect_rc 2 "--label key in uppercase"
+run bash install.sh install --url "$SINK_URL" --tenant t --label job=x; expect_rc 2 "--label with a reserved key"
+expect_out "reserved" "--label with a reserved key"
+run bash install.sh install --url "$SINK_URL" --tenant t --label tenant_id=x; expect_rc 2 "--label tenant_id"
+run bash install.sh install --url "$SINK_URL" --tenant t --label region; expect_rc 2 "--label without '='"
+run bash install.sh install --url "$SINK_URL" --tenant t --label region=; expect_rc 2 "--label with an empty value"
+run bash install.sh install --url "$SINK_URL" --tenant t --label "region=it's"; expect_rc 2 "--label value with a quote"
+run bash install.sh fetch extra; expect_rc 2 "fetch with an argument"
+run bash -c "bash -s -- fetch < install.sh"; expect_rc 2 "piped fetch"
 run bash install.sh install --bogus; expect_rc 2 "unknown flag"
 run bash -c "bash -s -- install ${FLAGS[*]} < install.sh"; expect_rc 2 "piped install"
 expect_out "download install.sh" "piped install"
@@ -100,8 +113,15 @@ for f in /usr/local/bin/host-metrics /usr/local/lib/host-metrics/node_exporter /
     [ "$(stat -c %U:%G "$f")" = root:root ] || fail "$f is owned by $(stat -c %U:%G "$f")"
 done
 ok "binaries owned by root"
-grep -qx "HOST_METRICS_INSTANCE=$INSTANCE" /etc/glueops/host-metrics.env || fail "env file lacks the instance"
-ok "env file records instance=$INSTANCE"
+for want in "HOST_METRICS_INSTANCE=$INSTANCE" HOST_METRICS_JOB=test-job HOST_METRICS_LABEL_region=region-check \
+    HOST_METRICS_LABEL_image_tag=img-1.2; do
+    grep -qx "$want" $ENV_FILE || fail "env file lacks $want: $(cat $ENV_FILE)"
+done
+ok "env file records instance=$INSTANCE, the job and the labels"
+for want in "- job_name: 'test-job'" "'region': 'region-check'" "'image_tag': 'img-1.2'"; do
+    grep -qF -- "$want" $OC_YAML || fail "otelcol.yaml lacks $want"
+done
+ok "otelcol.yaml has the job and the labels, quoted"
 
 echo "== node_exporter under the units' hardening"
 curl -fsS http://127.0.0.1:9109/metrics > /tmp/node-metrics
@@ -147,9 +167,10 @@ for _ in $(seq 1 150); do
     sleep 1
 done
 [ -n "$push" ] || fail "no push in 150s. Sink: $(cat "$SINK/log"). otelcol: $(journalctl -u $OC_UNIT --no-pager | tail -n 20)"
-for want in "POST /v1/metrics" "tenant=test-tenant" "encoding=gzip" "job=yes" "instance=yes" "site=yes" "env=yes" \
-    "role=yes" "up=yes" "target_attrs=no" "disk_ids=no"; do
-    grep -qF -- "$want" <<< "$push" || fail "push isn't $want: $push"
+for want in "POST /v1/metrics" "tenant=test-tenant" "encoding=gzip" "job=test-job " "instance=yes" "site=yes" "env=yes" \
+    "role=yes" "up=yes" "target_attrs=no" "disk_ids=no" "label.region=region-check " "label.image_tag=img-1.2 "; do
+    # The trailing space anchors a value, so a second value for the same key (",x") fails.
+    grep -qF -- "$want" <<< "$push " || fail "push isn't $want: $push"
 done
 ok "$push"
 warn=$(journalctl -u $OC_UNIT -p warning --no-pager -q || true)
@@ -164,19 +185,32 @@ run bash install.sh install "${FLAGS[@]}"; expect_rc 0 "same flags"
 ok "unchanged, nothing restarted"
 run host-metrics install; expect_rc 0 "no flags (reuses the env file), from the installed copy"
 [ "$(tail -n1 <<< "$OUT")" = "host-metrics: unchanged" ] || fail "no-flag re-run didn't print unchanged:"$'\n'"$OUT"
-ok "no-flag re-run reuses the settings"
-run bash install.sh install --url "$SINK_URL" --tenant test-tenant --site other-site --env env-label-check --role role-label-check
+grep -qx HOST_METRICS_JOB=test-job $ENV_FILE && grep -qx HOST_METRICS_LABEL_region=region-check $ENV_FILE \
+    || fail "no-flag re-run lost the job or labels: $(cat $ENV_FILE)"
+ok "no-flag re-run reuses the settings, job and labels included"
+run bash install.sh install "${FLAGS[@]}" --site other-site
 expect_rc 0 "a new --site"
 [ "$(tail -n1 <<< "$OUT")" = "host-metrics: changed" ] || fail "a new --site didn't print changed:"$'\n'"$OUT"
 [ "$(started $NE_UNIT)" = "$ne_start" ] || fail "a label change restarted node_exporter"
 [ "$(started $OC_UNIT)" != "$oc_start" ] || fail "a label change didn't restart otelcol"
-grep -q "site: 'other-site'" /usr/local/lib/host-metrics/otelcol.yaml || fail "otelcol.yaml lacks the new site"
+grep -q "site: 'other-site'" $OC_YAML || fail "otelcol.yaml lacks the new site"
 ok "only otelcol restarted"
+oc_start=$(started $OC_UNIT)
+run bash install.sh install "${FLAGS[@]}" --site other-site --label region=first --label region=other-region
+expect_rc 0 "a new --label value"
+[ "$(tail -n1 <<< "$OUT")" = "host-metrics: changed" ] || fail "a new --label didn't print changed:"$'\n'"$OUT"
+[ "$(started $NE_UNIT)" = "$ne_start" ] || fail "a --label change restarted node_exporter"
+[ "$(started $OC_UNIT)" != "$oc_start" ] || fail "a --label change didn't restart otelcol"
+[ "$(grep -c "'region':" $OC_YAML)" = 1 ] && grep -qF "'region': 'other-region'" $OC_YAML \
+    || fail "a repeated --label isn't its last value, once: $(grep "'region':" $OC_YAML)"
+ok "only otelcol restarted; a repeated --label key takes the last value"
 run bash install.sh install --url "$SINK_URL" --tenant test-tenant --instance renamed-check
 expect_rc 0 "a new --instance"
-expect_out "HostSilent will fire for '$INSTANCE'" "a new --instance"
-! grep -q "site:" /usr/local/lib/host-metrics/otelcol.yaml || fail "a dropped --site is still in otelcol.yaml"
-ok "warns about the old instance; dropped labels are gone"
+expect_out "'$INSTANCE' stops reporting" "a new --instance"
+! grep -qE "site:|'region':" $OC_YAML || fail "a dropped --site or --label is still in otelcol.yaml"
+grep -qF -- "- job_name: 'host'" $OC_YAML || fail "without --job, the job isn't host"
+! grep -qE '^HOST_METRICS_(JOB|LABEL_)' $ENV_FILE || fail "env file keeps a dropped job or label: $(cat $ENV_FILE)"
+ok "warns about the old instance; dropped labels are gone; the job is back to host"
 run bash install.sh install "${FLAGS[@]}"; expect_rc 0 "back to the original flags"
 
 echo "== upgrades"
@@ -203,6 +237,8 @@ ok "the re-run upgrades and restarts both"
 echo "== status"
 run host-metrics status; expect_rc 0 "status, healthy"
 expect_out "node_exporter answers on 127.0.0.1:9109" "status, healthy"
+expect_out "job=test-job instance=$INSTANCE" "status, healthy"
+expect_out "labels: site=site-label-check env=env-label-check role=role-label-check region=region-check image_tag=img-1.2" "status, healthy"
 
 echo "== endpoint refusals and outages"
 sink_status 403
@@ -228,7 +264,7 @@ run bash install.sh install "${FLAGS[@]}"; expect_rc 0 "install after the port i
 
 echo "== uninstall"
 run host-metrics uninstall; expect_rc 0 "uninstall"
-expect_out "HostSilent will fire" "uninstall"
+expect_out "this server stops reporting" "uninstall"
 for p in /usr/local/bin/host-metrics /usr/local/lib/host-metrics /etc/glueops/host-metrics.env \
     /etc/systemd/system/$NE_UNIT /etc/systemd/system/$OC_UNIT; do
     [ ! -e "$p" ] || fail "uninstall left $p"
@@ -239,5 +275,32 @@ ok "nothing left; /etc/glueops kept"
 run bash install.sh status; expect_rc 2 "status after uninstall"
 run bash install.sh uninstall; expect_rc 0 "uninstall again"
 expect_out "not installed" "uninstall again"
+
+echo "== fetch, then an install that downloads nothing"
+run bash install.sh fetch; expect_rc 0 "fetch"
+[ "$(tail -n1 <<< "$OUT")" = "host-metrics: changed" ] || fail "fetch didn't print changed:"$'\n'"$OUT"
+for p in /usr/local/bin/host-metrics /usr/local/lib/host-metrics/node_exporter /usr/local/lib/host-metrics/otelcol; do
+    [ -x "$p" ] || fail "fetch didn't install $p"
+done
+for p in $ENV_FILE $OC_YAML /etc/systemd/system/$NE_UNIT /etc/systemd/system/$OC_UNIT; do
+    [ ! -e "$p" ] || fail "fetch wrote $p"
+done
+ok "binaries and the CLI; no settings, config or units"
+run bash install.sh fetch; expect_rc 0 "fetch again"
+[ "$(tail -n1 <<< "$OUT")" = "host-metrics: unchanged" ] || fail "a second fetch didn't print unchanged:"$'\n'"$OUT"
+# Only https_proxy: an http_proxy would also catch the http://127.0.0.1:9109 check.
+offline=(env https_proxy=http://127.0.0.1:9 NO_PROXY=127.0.0.1)
+run "${offline[@]}" curl -fsS -o /dev/null --max-time 10 https://github.com
+[ "$RC" != 0 ] || fail "GitHub is reachable through the dead proxy: the offline check below would prove nothing"
+ok "GitHub unreachable through the dead proxy"
+: > "$SINK/log"
+run "${offline[@]}" /usr/local/bin/host-metrics install "${FLAGS[@]}"; expect_rc 0 "install after fetch, GitHub unreachable"
+[ "$(tail -n1 <<< "$OUT")" = "host-metrics: changed" ] || fail "install after fetch didn't print changed:"$'\n'"$OUT"
+expect_out "endpoint accepts tenant 'test-tenant'" "install after fetch, GitHub unreachable"
+grep -qx "PROBE tenant=test-tenant content_type=application/x-protobuf" "$SINK/log" || fail "no probe after fetch: $(cat "$SINK/log")"
+ok "the endpoint got the probe"
+run bash install.sh fetch; expect_rc 2 "fetch when installed"
+expect_out "already installed; use install" "fetch when installed"
+run host-metrics uninstall; expect_rc 0 "uninstall after fetch"
 
 echo "ALL PASS"

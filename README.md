@@ -3,7 +3,8 @@
 Pushes a standalone Linux server's host metrics to the GlueOps observability stack. One script installs a pinned
 [node_exporter](https://github.com/prometheus/node_exporter) and a pinned
 [OpenTelemetry Collector](https://github.com/open-telemetry/opentelemetry-collector-releases) (core) as two systemd
-services; the collector scrapes node_exporter every 60s and pushes OTLP/HTTP to the metrics endpoint, as job `host`.
+services; the collector scrapes node_exporter every 60s and pushes OTLP/HTTP to the metrics endpoint, as job `host`
+(or `--job`). GlueOps/codespaces uses it for codespace VMs.
 
 Supported: Debian 12/13 and Ubuntu 22.04/24.04/26.04 on amd64, with systemd. The server needs direct HTTPS access
 to github.com (install only) and to the endpoint; HTTP proxies aren't supported.
@@ -22,8 +23,7 @@ directory, checks `SHA256SUMS`, runs the installer with sudo and deletes the dow
 stops it before anything is installed, without closing your shell.
 
 To upgrade, paste it again with the new `HM_VERSION` and the same settings as before: the flags replace every saved
-setting, so a label you leave commented out is dropped, and a different instance makes HostSilent fire for the old
-name.
+setting, so a label you leave commented out is dropped, and with a different instance the old name stops reporting.
 
 <!-- x-release-please-start-version -->
 ```bash
@@ -65,10 +65,15 @@ as `host-metrics`.
 | `--url` | where pushes go; must be `https://.../v1/metrics` | required |
 | `--tenant` | the `X-Scope-OrgID` header (`tenant_id` in Thanos) | required |
 | `--instance` | the `instance` label | `hostname -s`; generic names like `localhost` or `ubuntu` are refused |
+| `--job` | the `job` label | `host` |
 | `--site`, `--env`, `--role` | labels of the same name on every series | left out |
+| `--label KEY=VALUE` | a label `KEY` on every series; repeatable, kept in the order given | none |
 
-Values are letters, digits, `.`, `_` and `-`. Settings are saved in `/etc/glueops/host-metrics.env`. Re-running
-`install` with flags replaces them all (pass every flag you want kept); `host-metrics install` with no flags reuses them.
+Values are 1-128 letters, digits, `.`, `_` and `-`. A `--label` key is a lowercase letter then up to 63 lowercase
+letters, digits or `_`, and can't be `job`, `instance`, `site`, `env`, `role`, `tenant_id`, `receive_replica`, `le` or
+`quantile`; a repeated key takes its last value. Settings are saved in `/etc/glueops/host-metrics.env`
+(`HOST_METRICS_JOB` only when it isn't `host`, each label as `HOST_METRICS_LABEL_<key>`). Re-running `install` with
+flags replaces them all (pass every flag you want kept); `host-metrics install` with no flags reuses them.
 
 Install exits 0 once both services run and the endpoint accepts the tenant. It exits 1 if a service doesn't start
 or the endpoint refuses the push (a 4xx: wrong tenant or URL), and 2 for bad flags or an unsupported system. An
@@ -119,6 +124,17 @@ then pin that file's sha256 in automation (below), not the `SHA256SUMS` URL.
 `host_metrics_version` is the tag, with its `v` (`v0.0.1`). Upgrading is the same: a newer version and its sha256.
 Rolling back is the older ones.
 
+### Fetch now, install later (machine images)
+
+```bash
+sudo bash install.sh fetch
+```
+
+downloads and verifies both pinned binaries and installs the script as `/usr/local/bin/host-metrics`, without
+settings, units or a running service, so an image build can bake them in. It doesn't need systemd, and refuses (exit
+2) once the units exist: use `install` then. A later `sudo host-metrics install --url ... --tenant ...` finds the
+binaries and downloads nothing, so the server needs no access to github.com. Its last line is `changed` or `unchanged`.
+
 ## Day to day
 
 ```bash
@@ -127,11 +143,11 @@ sudo host-metrics uninstall  # removes everything it installed
 journalctl -u host-metrics-otelcol -u host-metrics-node-exporter
 ```
 
-`status` checks both services, that node_exporter answers, and that the endpoint accepts the tenant. Refused or failed
-pushes are in the collector's journal. In Grafana, look for `up{job="host", instance="<instance>"}`.
+`status` shows the settings (job, instance, labels), checks both services, that node_exporter answers, and that the
+endpoint accepts the tenant. Refused or failed pushes are in the collector's journal. In Grafana, look for
+`up{job="host", instance="<instance>"}` (or your `--job`).
 
-Uninstalling, or changing `--instance`, makes the server's old name stop reporting: the HostSilent alert fires for it
-for up to 24 hours unless you silence it.
+Uninstalling, or changing `--instance`, makes the server's old name stop reporting.
 
 ## What it puts on the server
 

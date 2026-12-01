@@ -2,7 +2,8 @@
 # host-metrics: push this server's host metrics (node_exporter) over OTLP/HTTP to a GlueOps metrics endpoint.
 #
 #   sudo bash install.sh install --url https://<host>/v1/metrics --tenant <tenant> \
-#       [--instance NAME] [--site S] [--env E] [--role R]
+#       [--instance NAME] [--job NAME] [--site S] [--env E] [--role R] [--label KEY=VALUE ...]
+#   sudo bash install.sh fetch      download the binaries and install this script, nothing else (image builds)
 #   host-metrics status
 #   host-metrics uninstall
 #
@@ -28,6 +29,9 @@ GENERIC_HOSTNAMES=" localhost ubuntu debian raspberrypi server host vm node "
 
 URL_RE='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._/-]*)?$'
 VALUE_RE='^[A-Za-z0-9._-]{1,128}$'
+LABEL_KEY_RE='^[a-z][a-z0-9_]{0,63}$'
+# Set by the collector or the endpoint, or the flags of the same name.
+RESERVED_KEYS=" job instance site env role tenant_id receive_replica le quantile "
 
 say() { echo "host-metrics: $*"; }
 warn() { echo "host-metrics: $*" >&2; }
@@ -36,8 +40,10 @@ die() { warn "$2"; exit "$1"; }
 usage() {
     cat >&2 <<'EOF'
 usage:
-  install.sh install --url https://<host>/v1/metrics --tenant <tenant> [--instance NAME] [--site S] [--env E] [--role R]
+  install.sh install --url https://<host>/v1/metrics --tenant <tenant> [--instance NAME] [--job NAME]
+                     [--site S] [--env E] [--role R] [--label KEY=VALUE ...]
   install.sh install                 re-run with the settings already in /etc/glueops/host-metrics.env
+  install.sh fetch                   download the binaries and install host-metrics; no settings, no services
   host-metrics status
   host-metrics uninstall
 EOF
@@ -54,14 +60,38 @@ check_value() {
     [[ "$2" =~ $VALUE_RE ]] || die 2 "$1 must be 1-128 letters, digits, '.', '_' or '-' (got '$2')"
 }
 
+check_label() {
+    [[ "$1" =~ $LABEL_KEY_RE ]] || die 2 "--label key must be a lowercase letter, then up to 63 lowercase letters, digits or '_' (got '$1')"
+    case "$RESERVED_KEYS" in
+        *" $1 "*) die 2 "--label $1 is reserved (use --$1 where there is one)" ;;
+    esac
+    check_value "--label $1" "$2"
+}
+
+# Validated as added, from flags or the env file. A repeated key keeps its first position and takes the last value.
+add_label() {
+    check_label "$1" "$2"
+    [ -n "${EXTRA[$1]+set}" ] || EXTRA_KEYS+=("$1")
+    EXTRA[$1]=$2
+}
+
+# Piped (curl | bash) there's no file to install as host-metrics, and a failed download would exit 0.
+not_piped() {
+    if [ ! -f "${BASH_SOURCE[0]}" ] || [ "${BASH_SOURCE[0]}" != "$0" ]; then
+        die 2 "download install.sh and run it as a file (sudo bash install.sh install ...); see the README"
+    fi
+}
+
+# $1 = systemd: also needs systemd (fetch doesn't: it runs at image build time and in plain containers).
 preflight() {
     [ "$(id -u)" = 0 ] || die 2 "run as root (sudo)"
-    [ -d /run/systemd/system ] || die 2 "needs systemd"
+    [ "${1:-}" != systemd ] || [ -d /run/systemd/system ] || die 2 "needs systemd"
     [ "$(uname -m)" = x86_64 ] || die 2 "needs amd64 (x86_64), this is $(uname -m)"
     local c
-    for c in curl tar sha256sum systemctl; do
+    for c in curl tar sha256sum; do
         command -v "$c" > /dev/null || die 2 "needs $c"
     done
+    [ "${1:-}" != systemd ] || command -v systemctl > /dev/null || die 2 "needs systemctl"
 }
 
 # Install a rendered file only when it differs; CHANGED says whether it did. Result in a variable, not the exit
@@ -104,7 +134,7 @@ install_binary() {
 }
 
 render_node_exporter_unit() {
-    # Collectors as in GlueOps/codespaces (developer-setup.sh, cde.conf). A literal $ is $$ (systemd expands $VAR).
+    # A literal $ is $$ (systemd expands $VAR).
     cat <<'EOF'
 # Written by host-metrics (https://github.com/GlueOps/host-metrics); re-running install overwrites it.
 [Unit]
@@ -198,14 +228,17 @@ render_otelcol_config() {
         v="${LABELS[$k]}"
         [ -z "$v" ] || labels+=$'\n'"                $k: '$v'"
     done
+    # Keys quoted too: unquoted, a key like true or null isn't a string.
+    for k in "${EXTRA_KEYS[@]}"; do
+        labels+=$'\n'"                '$k': '${EXTRA[$k]}'"
+    done
     cat <<EOF
 # Written by host-metrics (https://github.com/GlueOps/host-metrics); re-running install overwrites it.
-# Adapted from GlueOps/codespaces (developer-setup.sh, metrics.yaml).
 receivers:
   prometheus:
     config:
       scrape_configs:
-        - job_name: host
+        - job_name: '$JOB'
           scrape_interval: 60s
           static_configs:
             - targets: ['$NE_ADDR']
@@ -265,9 +298,14 @@ render_env() {
     echo "HOST_METRICS_URL=$URL"
     echo "HOST_METRICS_TENANT=$TENANT"
     echo "HOST_METRICS_INSTANCE=$INSTANCE"
+    # Only when not the default, so a file without it still means host.
+    [ "$JOB" = host ] || echo "HOST_METRICS_JOB=$JOB"
     local k
     for k in site env role; do
         [ -z "${LABELS[$k]}" ] || echo "HOST_METRICS_${k^^}=${LABELS[$k]}"
+    done
+    for k in "${EXTRA_KEYS[@]}"; do
+        echo "HOST_METRICS_LABEL_$k=${EXTRA[$k]}"
     done
 }
 
@@ -307,17 +345,24 @@ wait_running() {
 }
 
 parse_flags() {
-    URL="" TENANT="" INSTANCE=""
+    URL="" TENANT="" INSTANCE="" JOB=""
     declare -gA LABELS=([site]="" [env]="" [role]="")
+    declare -gA EXTRA=()
+    EXTRA_KEYS=()
     FLAGS_GIVEN=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            --url | --tenant | --instance | --site | --env | --role)
+            --url | --tenant | --instance | --job | --site | --env | --role | --label)
                 [ $# -ge 2 ] && [ -n "$2" ] || die 2 "$1 needs a value"
                 case "$1" in
                     --url) URL=$2 ;;
                     --tenant) TENANT=$2 ;;
                     --instance) INSTANCE=$2 ;;
+                    --job) JOB=$2 ;;
+                    --label)
+                        [[ "$2" == *=* ]] || die 2 "--label needs KEY=VALUE (got '$2')"
+                        add_label "${2%%=*}" "${2#*=}"
+                        ;;
                     *) LABELS[${1#--}]=$2 ;;
                 esac
                 FLAGS_GIVEN=1
@@ -338,7 +383,14 @@ load_settings() {
         INSTANCE=$(setting HOST_METRICS_INSTANCE)
         local k
         for k in site env role; do LABELS[$k]=$(setting "HOST_METRICS_${k^^}"); done
+        JOB=$(setting HOST_METRICS_JOB)
+        local line
+        while IFS= read -r line; do
+            [[ "$line" == *=* ]] || die 2 "$ENV_FILE has a bad line: HOST_METRICS_LABEL_$line"
+            add_label "${line%%=*}" "${line#*=}"
+        done < <(sed -n 's/^HOST_METRICS_LABEL_//p' "$ENV_FILE")
     fi
+    JOB=${JOB:-host}
     [ -n "$URL" ] || die 2 "--url is required"
     [ -n "$TENANT" ] || die 2 "--tenant is required"
     [[ "$URL" =~ $URL_RE ]] || die 2 "--url must be https://<host>[:port]/v1/metrics (got '$URL')"
@@ -350,43 +402,47 @@ load_settings() {
         esac
     fi
     check_value --instance "$INSTANCE"
+    check_value --job "$JOB"
     local k
     for k in site env role; do
         [ -z "${LABELS[$k]}" ] || check_value "--$k" "${LABELS[$k]}"
     done
 }
 
-cmd_install() {
-    # Piped (curl | bash) there's no file to install as host-metrics, and a failed download would exit 0.
-    if [ ! -f "${BASH_SOURCE[0]}" ] || [ "${BASH_SOURCE[0]}" != "$0" ]; then
-        die 2 "download install.sh and run it as a file (sudo bash install.sh install ...); see the README"
+# Downloads whichever pinned binary isn't installed yet. Both downloads are verified before either binary is
+# replaced: a half-done upgrade would leave a new binary on disk that a re-run sees as current, so its unit would
+# never restart. NE_NEW/OC_NEW say which were replaced. Needs TMP.
+get_binaries() {
+    NE_NEW=0 OC_NEW=0
+    if ! have_binary node_exporter "$NODE_EXPORTER_SHA256"; then
+        download node_exporter \
+            "https://github.com/prometheus/node_exporter/releases/download/v$NODE_EXPORTER_VERSION/node_exporter-$NODE_EXPORTER_VERSION.linux-amd64.tar.gz" \
+            "$NODE_EXPORTER_SHA256" "node_exporter-$NODE_EXPORTER_VERSION.linux-amd64/node_exporter"
+        NE_NEW=1
     fi
+    if ! have_binary otelcol "$OTELCOL_SHA256"; then
+        download otelcol \
+            "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$OTELCOL_VERSION/otelcol_${OTELCOL_VERSION}_linux_amd64.tar.gz" \
+            "$OTELCOL_SHA256" otelcol
+        OC_NEW=1
+    fi
+    if [ "$NE_NEW" = 1 ]; then install_binary node_exporter "$NODE_EXPORTER_SHA256"; fi
+    if [ "$OC_NEW" = 1 ]; then install_binary otelcol "$OTELCOL_SHA256"; fi
+}
+
+cmd_install() {
+    not_piped
     parse_flags "$@"
-    preflight
+    preflight systemd
     local old_instance
     old_instance=$(setting HOST_METRICS_INSTANCE)
     load_settings
 
     TMP=$(mktemp -d)
     trap 'rm -rf "$TMP"' EXIT
-    local ne_changed=0 oc_changed=0 changed=0 units_changed=0
-
-    # Both downloads are verified before either binary is replaced: a half-done upgrade would leave a new binary on
-    # disk that a re-run sees as current, so its unit would never restart.
-    if ! have_binary node_exporter "$NODE_EXPORTER_SHA256"; then
-        download node_exporter \
-            "https://github.com/prometheus/node_exporter/releases/download/v$NODE_EXPORTER_VERSION/node_exporter-$NODE_EXPORTER_VERSION.linux-amd64.tar.gz" \
-            "$NODE_EXPORTER_SHA256" "node_exporter-$NODE_EXPORTER_VERSION.linux-amd64/node_exporter"
-        ne_changed=1
-    fi
-    if ! have_binary otelcol "$OTELCOL_SHA256"; then
-        download otelcol \
-            "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$OTELCOL_VERSION/otelcol_${OTELCOL_VERSION}_linux_amd64.tar.gz" \
-            "$OTELCOL_SHA256" otelcol
-        oc_changed=1
-    fi
-    if [ "$ne_changed" = 1 ]; then install_binary node_exporter "$NODE_EXPORTER_SHA256"; fi
-    if [ "$oc_changed" = 1 ]; then install_binary otelcol "$OTELCOL_SHA256"; fi
+    local changed=0 units_changed=0
+    get_binaries
+    local ne_changed=$NE_NEW oc_changed=$OC_NEW
 
     # Shared with other tools: create it, never change an existing one's mode or owner.
     [ -d /etc/glueops ] || install -d -o root -g root -m 0755 /etc/glueops
@@ -421,7 +477,7 @@ cmd_install() {
     fi
 
     if [ -n "$old_instance" ] && [ "$old_instance" != "$INSTANCE" ]; then
-        warn "instance changed from '$old_instance' to '$INSTANCE': HostSilent will fire for '$old_instance' for up to 24h unless silenced"
+        warn "instance changed from '$old_instance' to '$INSTANCE': '$old_instance' stops reporting"
     fi
 
     local rc=0
@@ -439,6 +495,27 @@ cmd_install() {
     return "$rc"
 }
 
+# For image builds: binaries and the CLI only. A later install downloads nothing and does the rest.
+cmd_fetch() {
+    [ $# = 0 ] || usage
+    not_piped
+    preflight
+    # Never swap binaries under running units: install restarts what changed, fetch doesn't.
+    if [ -f "/etc/systemd/system/$NE_UNIT" ] || [ -f "/etc/systemd/system/$OC_UNIT" ]; then
+        die 2 "already installed; use install"
+    fi
+    TMP=$(mktemp -d)
+    trap 'rm -rf "$TMP"' EXIT
+    local changed=0
+    get_binaries
+    [ "$NE_NEW$OC_NEW" = 00 ] || changed=1
+    cp "${BASH_SOURCE[0]}" "$TMP/self"
+    put "$TMP/self" "$BIN" 0755
+    [ "$CHANGED" = 0 ] || changed=1
+    say "fetched node_exporter $NODE_EXPORTER_VERSION, otelcol $OTELCOL_VERSION and $BIN; run host-metrics install to start"
+    if [ "$changed" = 1 ]; then say changed; else say unchanged; fi
+}
+
 cmd_status() {
     [ $# = 0 ] || usage
     if [ ! -f "$ENV_FILE" ] || [ ! -f "/etc/systemd/system/$NE_UNIT" ]; then
@@ -448,7 +525,13 @@ cmd_status() {
     load_settings
     local rc=0 u
     say "version $VERSION (node_exporter $NODE_EXPORTER_VERSION, otelcol $OTELCOL_VERSION)"
-    say "instance=$INSTANCE tenant=$TENANT url=$URL"
+    say "job=$JOB instance=$INSTANCE tenant=$TENANT url=$URL"
+    local labels="" k
+    for k in site env role; do
+        [ -z "${LABELS[$k]}" ] || labels+=" $k=${LABELS[$k]}"
+    done
+    for k in "${EXTRA_KEYS[@]}"; do labels+=" $k=${EXTRA[$k]}"; done
+    [ -z "$labels" ] || say "labels:$labels"
     for u in "$NE_UNIT" "$OC_UNIT"; do
         if systemctl is-active --quiet "$u"; then say "$u: active"; else
             warn "$u: $(systemctl is-active "$u" 2> /dev/null || true) (journalctl -u $u)"
@@ -467,7 +550,7 @@ cmd_status() {
 
 cmd_uninstall() {
     [ $# = 0 ] || usage
-    preflight
+    preflight systemd
     local found=0 u
     for u in "$NE_UNIT" "$OC_UNIT"; do
         if [ -f "/etc/systemd/system/$u" ]; then
@@ -486,7 +569,7 @@ cmd_uninstall() {
     fi
     systemctl daemon-reload
     systemctl reset-failed "$NE_UNIT" "$OC_UNIT" 2> /dev/null || true
-    say "removed. HostSilent will fire for this server for up to 24h unless silenced."
+    say "removed; this server stops reporting"
     say changed
 }
 
@@ -497,6 +580,7 @@ main() {
     [ $# = 0 ] || shift
     case "$cmd" in
         install) cmd_install "$@" ;;
+        fetch) cmd_fetch "$@" ;;
         status) cmd_status "$@" ;;
         uninstall) cmd_uninstall "$@" ;;
         *) usage ;;

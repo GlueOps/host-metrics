@@ -33,8 +33,17 @@ started() { systemctl show -p ExecMainStartTimestampMonotonic --value "$1"; }
 sink_status() { echo "$1" > "$SINK/status"; }
 
 echo "== systemd up"
-state=$(timeout 60 systemctl is-system-running --wait 2> /dev/null || true)
-case "$state" in running | degraded) ok "systemd $state" ;; *) fail "systemd is '$state'" ;; esac
+# The tests need systemd answering, not every boot job done: a slow one (seen on GitHub's runners) can hold "starting".
+state=""
+for _ in $(seq 1 90); do
+    state=$(systemctl is-system-running 2> /dev/null || true)
+    case "$state" in running | degraded | starting) break ;; esac
+    sleep 1
+done
+case "$state" in
+    running | degraded | starting) ok "systemd $state" ;;
+    *) fail "systemd is '$state' after 90s. Pending jobs:"$'\n'"$(systemctl list-jobs --no-pager 2>&1 | head -n 20)" ;;
+esac
 
 echo "== stand-in endpoint (TLS, trusted by the system store)"
 mkdir -p "$SINK"

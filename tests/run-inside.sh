@@ -96,7 +96,14 @@ ok "env file records instance=$INSTANCE"
 
 echo "== node_exporter under the units' hardening"
 curl -fsS http://127.0.0.1:9109/metrics > /tmp/node-metrics
-if grep '^node_scrape_collector_success' /tmp/node-metrics | grep -qv ' 1$'; then
+# conntrack has nothing to read where the kernel has no nf_conntrack (GitHub's runners): there it's expected to fail.
+if [ -e /proc/sys/net/netfilter/nf_conntrack_count ]; then
+    conntrack=(node_nf_conntrack_entries node_nf_conntrack_entries_limit) skip='^$'
+else
+    conntrack=() skip='collector="conntrack"'
+    ok "no nf_conntrack in this kernel: conntrack checks skipped"
+fi
+if grep '^node_scrape_collector_success' /tmp/node-metrics | grep -v "$skip" | grep -qv ' 1$'; then
     fail "a collector fails under the hardening: $(grep '^node_scrape_collector_success' /tmp/node-metrics | grep -v ' 1$')"
 fi
 ok "every collector succeeds ($(grep -c '^node_scrape_collector_success' /tmp/node-metrics) collectors)"
@@ -106,8 +113,7 @@ for m in node_boot_time_seconds node_cpu_seconds_total node_load1 node_memory_Me
     node_pressure_memory_waiting_seconds_total node_pressure_cpu_waiting_seconds_total node_netstat_Tcp_RetransSegs \
     node_netstat_Tcp_OutSegs node_netstat_Tcp_EstabResets node_netstat_Tcp_AttemptFails node_netstat_TcpExt_ListenDrops \
     node_netstat_TcpExt_ListenOverflows node_netstat_TcpExt_TCPAbortOnTimeout node_netstat_TcpExt_TCPMemoryPressures \
-    node_sockstat_TCP_inuse node_filefd_allocated \
-    node_nf_conntrack_entries node_nf_conntrack_entries_limit node_timex_maxerror_seconds node_timex_sync_status \
+    node_sockstat_TCP_inuse node_filefd_allocated "${conntrack[@]}" node_timex_maxerror_seconds node_timex_sync_status \
     node_uname_info node_os_info; do
     grep -q "^$m" /tmp/node-metrics || fail "no $m"
 done

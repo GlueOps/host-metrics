@@ -58,9 +58,10 @@ Immutable releases are on for this repo: a published release's assets and tag ca
 never be reused, even if the release is deleted.
 
 - A job fails on something transient: re-run the failed jobs (`--clobber` makes the upload re-runnable).
-- A job fails on a real defect: land a `fix:` (it becomes the next version), then delete the orphan draft and its tag;
-  both are deletable because they were never published. main's README already names the failed version, so its
-  links 404 until the next release.
+- A job fails on a real defect: land a `fix:` (it becomes the next version). Only once that version is published,
+  delete the orphan draft and its tag (deletable because never published): until then release-please finds the
+  previous release through the draft, and without it would fold older commits into the next version. main's
+  README already names the failed version, so its links 404 until the next release. (v0.0.1 went this way.)
 - A published release is wrong: it can't be edited. Ship the next version.
 - `VERSION` (`# x-release-please-version`) and README's install block (`x-release-please-start-version`) are bumped by
   release-please's `extra-files`; `hack/test.sh` fails if VERSION and the manifest disagree.

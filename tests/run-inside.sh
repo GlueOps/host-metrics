@@ -205,7 +205,7 @@ expect_rc 0 "a new --label value"
 ok "only otelcol restarted; a repeated --label key takes the last value"
 run bash install.sh install --url "$SINK_URL" --tenant test-tenant --instance renamed-check
 expect_rc 0 "a new --instance"
-expect_out "HostSilent will fire for '$INSTANCE'" "a new --instance"
+expect_out "'$INSTANCE' stops reporting" "a new --instance"
 ! grep -qE "site:|'region':" $OC_YAML || fail "a dropped --site or --label is still in otelcol.yaml"
 grep -qF -- "- job_name: 'host'" $OC_YAML || fail "without --job, the job isn't host"
 ! grep -qE '^HOST_METRICS_(JOB|LABEL_)' $ENV_FILE || fail "env file keeps a dropped job or label: $(cat $ENV_FILE)"
@@ -263,7 +263,7 @@ run bash install.sh install "${FLAGS[@]}"; expect_rc 0 "install after the port i
 
 echo "== uninstall"
 run host-metrics uninstall; expect_rc 0 "uninstall"
-expect_out "HostSilent will fire" "uninstall"
+expect_out "this server stops reporting" "uninstall"
 for p in /usr/local/bin/host-metrics /usr/local/lib/host-metrics /etc/glueops/host-metrics.env \
     /etc/systemd/system/$NE_UNIT /etc/systemd/system/$OC_UNIT; do
     [ ! -e "$p" ] || fail "uninstall left $p"

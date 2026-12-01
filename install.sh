@@ -478,7 +478,7 @@ cmd_install() {
     fi
 
     if [ -n "$old_instance" ] && [ "$old_instance" != "$INSTANCE" ]; then
-        warn "instance changed from '$old_instance' to '$INSTANCE': HostSilent will fire for '$old_instance' for up to 24h unless silenced"
+        warn "instance changed from '$old_instance' to '$INSTANCE': '$old_instance' stops reporting"
     fi
 
     local rc=0
@@ -570,7 +570,7 @@ cmd_uninstall() {
     fi
     systemctl daemon-reload
     systemctl reset-failed "$NE_UNIT" "$OC_UNIT" 2> /dev/null || true
-    say "removed. HostSilent will fire for this server for up to 24h unless silenced."
+    say "removed; this server stops reporting"
     say changed
 }
 

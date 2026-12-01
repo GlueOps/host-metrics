@@ -94,4 +94,4 @@ Settled; reviewers shouldn't re-raise these.
 - **amd64 Debian/Ubuntu with systemd only.**
 - **No piped install** (`curl | bash`): a failed download exits 0, and there's no file to install as `host-metrics`.
 - **`SHA256SUMS` is integrity only**; authenticity is the immutable release and its attestation (README).
-- **HostSilent fires after an uninstall or an `--instance` change**; the installer warns, and the fix is a silence.
+- **An uninstall or an `--instance` change stops the old name reporting**; the installer says so. There's no alert on it.

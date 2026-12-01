@@ -23,8 +23,7 @@ directory, checks `SHA256SUMS`, runs the installer with sudo and deletes the dow
 stops it before anything is installed, without closing your shell.
 
 To upgrade, paste it again with the new `HM_VERSION` and the same settings as before: the flags replace every saved
-setting, so a label you leave commented out is dropped, and a different instance makes HostSilent fire for the old
-name.
+setting, so a label you leave commented out is dropped, and with a different instance the old name stops reporting.
 
 <!-- x-release-please-start-version -->
 ```bash
@@ -148,8 +147,7 @@ journalctl -u host-metrics-otelcol -u host-metrics-node-exporter
 endpoint accepts the tenant. Refused or failed pushes are in the collector's journal. In Grafana, look for
 `up{job="host", instance="<instance>"}` (or your `--job`).
 
-Uninstalling, or changing `--instance`, makes the server's old name stop reporting: the HostSilent alert fires for it
-for up to 24 hours unless you silence it.
+Uninstalling, or changing `--instance`, makes the server's old name stop reporting.
 
 ## What it puts on the server
 

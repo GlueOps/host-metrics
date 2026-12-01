@@ -11,8 +11,8 @@ to github.com (install only) and to the endpoint; HTTP proxies aren't supported.
 ## Before the first server
 
 The tenant you push under must be on the endpoint's allowlist (otel-http in the platform's deployment
-configuration), or every push is refused with a 403 and install fails. The endpoint URL isn't written in this
-repository; get it from the platform team.
+configuration), or every push is refused with a 403 and install fails. Neither the endpoint URL nor the tenant name
+is written in this repository; get both from the platform team.
 
 ## Install
 
@@ -23,7 +23,7 @@ Download the release's `install.sh` and `SHA256SUMS`, check them, and run the fi
 curl -fsSLO https://github.com/GlueOps/host-metrics/releases/download/v0.0.0/install.sh
 curl -fsSLO https://github.com/GlueOps/host-metrics/releases/download/v0.0.0/SHA256SUMS
 sha256sum -c SHA256SUMS
-sudo bash install.sh install --url https://<endpoint>/v1/metrics --tenant miscellaneous-hosts \
+sudo bash install.sh install --url https://<endpoint>/v1/metrics --tenant <tenant> \
     [--instance NAME] [--site SITE] [--env ENV] [--role ROLE]
 ```
 <!-- x-release-please-end -->
@@ -79,7 +79,7 @@ then pin that file's sha256 in automation (below), not the `SHA256SUMS` URL.
       - --url
       - "{{ host_metrics_url }}"
       - --tenant
-      - miscellaneous-hosts
+      - "{{ host_metrics_tenant }}"
       - --instance
       - "{{ inventory_hostname_short }}"
   register: host_metrics

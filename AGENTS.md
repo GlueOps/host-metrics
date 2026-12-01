@@ -19,8 +19,9 @@ Each distro's log is printed if it fails.
 
 ## Rules
 
-- This repo is public. Never write the real endpoint URL in code, tests, docs or examples; use `https://<endpoint>`.
-  The tenant name `miscellaneous-hosts` is fine.
+- This repo is public. Never write the real endpoint URL or tenant name in code, tests, docs, examples, commit
+  messages or PR text; use `https://<endpoint>` and `<tenant>`. With no auth on the endpoint, the two together are
+  what lets anyone push.
 - `install.sh` stays one self-contained file; everything inside `main`, called on the last line.
 - Every value that reaches `otelcol.yaml` is validated (`URL_RE`, `VALUE_RE`) and single-quoted. Don't add a value
   that skips that, and don't switch to `${env:...}` (otelcol re-parses what it expands as YAML).
@@ -78,7 +79,8 @@ Settled; reviewers shouldn't re-raise these.
   counters (`TCPMemoryPressures`, `TCPAbortOnTimeout`, ...) that the dashboard reads. `tests/run-inside.sh` checks them,
   so a bump that loses them fails.
 - **Port 9109** on 127.0.0.1, and an existing `prometheus-node-exporter` is never touched.
-- **One tenant (`miscellaneous-hosts`) for all these servers**; servers differ by `instance` and the optional
+- **One tenant for all these servers** (its name lives only in the platform's otel-http config); servers differ by
+  `instance` and the optional
   site/env/role labels. Each tenant name takes one of the collector's 100 slots.
 - **No disk-backed queue**: Thanos accepts samples only ~10 minutes out of order, so a long outage's data would be
   rejected anyway.

@@ -16,15 +16,44 @@ is written in this repository; get both from the platform team.
 
 ## Install
 
-Download the release's `install.sh` and `SHA256SUMS`, check them, and run the file:
+Edit the settings at the top (uncomment any optional ones you want), then paste the whole block into a shell on
+the server (bash or zsh; the first line lets zsh accept the `#` lines). It downloads the release into a temporary
+directory, checks `SHA256SUMS`, runs the installer with sudo and deletes the download. A failed download or checksum
+stops it before anything is installed, without closing your shell.
+
+To upgrade, paste it again with the new `HM_VERSION` and the same settings as before: the flags replace every saved
+setting, so a label you leave commented out is dropped, and a different instance makes HostSilent fire for the old
+name.
 
 <!-- x-release-please-start-version -->
 ```bash
-curl -fsSLO https://github.com/GlueOps/host-metrics/releases/download/v0.0.0/install.sh
-curl -fsSLO https://github.com/GlueOps/host-metrics/releases/download/v0.0.0/SHA256SUMS
-sha256sum -c SHA256SUMS
-sudo bash install.sh install --url https://<endpoint>/v1/metrics --tenant <tenant> \
-    [--instance NAME] [--site SITE] [--env ENV] [--role ROLE]
+[ -z "${ZSH_VERSION:-}" ] || setopt interactivecomments
+HM_VERSION=v0.0.0
+HM_URL=https://<endpoint>/v1/metrics
+HM_TENANT=<tenant>
+# Optional: uncomment to set. Without HM_INSTANCE the instance is the hostname (hostname -s).
+unset HM_INSTANCE HM_SITE HM_ENV HM_ROLE
+# HM_INSTANCE=web-01
+# HM_SITE=dc1
+# HM_ENV=prod
+# HM_ROLE=db
+
+(
+  set -euo pipefail
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  cd "$dir"
+  base="https://github.com/GlueOps/host-metrics/releases/download/$HM_VERSION"
+  curl -fsSLO "$base/install.sh"
+  curl -fsSLO "$base/SHA256SUMS"
+  sha256sum -c SHA256SUMS
+  args=(--url "$HM_URL" --tenant "$HM_TENANT")
+  [ -z "${HM_INSTANCE:-}" ] || args+=(--instance "$HM_INSTANCE")
+  [ -z "${HM_SITE:-}" ] || args+=(--site "$HM_SITE")
+  [ -z "${HM_ENV:-}" ] || args+=(--env "$HM_ENV")
+  [ -z "${HM_ROLE:-}" ] || args+=(--role "$HM_ROLE")
+  sudo bash install.sh install "${args[@]}"
+)
 ```
 <!-- x-release-please-end -->
 

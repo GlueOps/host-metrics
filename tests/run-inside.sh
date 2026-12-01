@@ -96,12 +96,17 @@ ok "env file records instance=$INSTANCE"
 
 echo "== node_exporter under the units' hardening"
 curl -fsS http://127.0.0.1:9109/metrics > /tmp/node-metrics
-# conntrack has nothing to read where the kernel has no nf_conntrack (GitHub's runners): there it's expected to fail.
+# conntrack reports its counts from /proc/sys, then fails if the kernel has no /proc/net/stat/nf_conntrack (newer
+# Ubuntu kernels, e.g. GitHub's runners); the installer drops that success series. Without nf_conntrack, no counts.
+conntrack=() skip='^$'
 if [ -e /proc/sys/net/netfilter/nf_conntrack_count ]; then
-    conntrack=(node_nf_conntrack_entries node_nf_conntrack_entries_limit) skip='^$'
+    conntrack=(node_nf_conntrack_entries node_nf_conntrack_entries_limit)
 else
-    conntrack=() skip='collector="conntrack"'
-    ok "no nf_conntrack in this kernel: conntrack checks skipped"
+    ok "no nf_conntrack in this kernel: conntrack counts not expected"
+fi
+if [ ! -e /proc/net/stat/nf_conntrack ]; then
+    skip='collector="conntrack"'
+    ok "no /proc/net/stat/nf_conntrack in this kernel: the conntrack collector is expected to report failure"
 fi
 if grep '^node_scrape_collector_success' /tmp/node-metrics | grep -v "$skip" | grep -qv ' 1$'; then
     fail "a collector fails under the hardening: $(grep '^node_scrape_collector_success' /tmp/node-metrics | grep -v ' 1$')"$'\n'"$(journalctl -u $NE_UNIT --no-pager | tail -n 15)"

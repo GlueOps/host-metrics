@@ -216,7 +216,8 @@ $labels
             - source_labels: [__name__]
               regex: node_disk_info|node_disk_filesystem_info|node_disk_device_mapper_info|node_scrape_collector_duration_seconds
               action: drop
-            # Always 0 where there's nothing to read: kernels without IRQ pressure, hosts without nf_conntrack loaded.
+            # Always 0 where there's nothing to read: kernels without IRQ pressure; conntrack without nf_conntrack or
+            # /proc/net/stat/nf_conntrack (newer Ubuntu kernels), though its counts still arrive.
             - source_labels: [__name__, collector]
               regex: node_scrape_collector_success;(pressure|conntrack)
               action: drop

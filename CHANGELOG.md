@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.0](https://github.com/GlueOps/host-metrics/compare/v0.0.2...v0.1.0) (2026-12-01)
+
+
+### Features
+
+* add --job, --label and fetch ([f6adbc2](https://github.com/GlueOps/host-metrics/commit/f6adbc22143f06a12359d6b93c608a9f11b271db))
+
 ## [0.0.2](https://github.com/GlueOps/host-metrics/compare/v0.0.1...v0.0.2) (2026-12-01)
 
 

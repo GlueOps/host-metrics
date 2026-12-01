@@ -104,7 +104,7 @@ else
     ok "no nf_conntrack in this kernel: conntrack checks skipped"
 fi
 if grep '^node_scrape_collector_success' /tmp/node-metrics | grep -v "$skip" | grep -qv ' 1$'; then
-    fail "a collector fails under the hardening: $(grep '^node_scrape_collector_success' /tmp/node-metrics | grep -v ' 1$')"
+    fail "a collector fails under the hardening: $(grep '^node_scrape_collector_success' /tmp/node-metrics | grep -v ' 1$')"$'\n'"$(journalctl -u $NE_UNIT --no-pager | tail -n 15)"
 fi
 ok "every collector succeeds ($(grep -c '^node_scrape_collector_success' /tmp/node-metrics) collectors)"
 # What the Hosts dashboard and the alerts read.

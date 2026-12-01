@@ -1,9 +1,10 @@
 """A stand-in for otel-http: prints one line per OTLP/HTTP POST it receives. Adapted from GlueOps/codespaces.
 
-  python3 otlp-sink.py PORT CERT KEY STATUS_FILE INSTANCE
+  python3 otlp-sink.py PORT CERT KEY STATUS_FILE INSTANCE [LABEL_KEY,...]
 
 Answers with the HTTP status in STATUS_FILE (read per request, so a test can switch it). An empty body (the
-installer's probe) prints a PROBE line; anything else a POST line of yes/no checks that tests/run-inside.sh asserts on.
+installer's probe) prints a PROBE line; anything else a POST line of checks that tests/run-inside.sh asserts on: the job
+(service.name) and each LABEL_KEY's values, comma-separated ("none" when absent), and yes/no for the rest.
 """
 import gzip
 import http.server
@@ -11,10 +12,15 @@ import ssl
 import sys
 
 PORT, CERT, KEY, STATUS_FILE, INSTANCE = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+LABEL_KEYS = sys.argv[6].split(",") if len(sys.argv) > 6 and sys.argv[6] else []
 
 
 def yn(flag):
     return "yes" if flag else "no"
+
+
+def values(attrs, key):
+    return ",".join(sorted(v for k, v in attrs if k == key)) or "none"
 
 
 def fields(buf):
@@ -83,12 +89,12 @@ class Sink(http.server.BaseHTTPRequestHandler):
             raw = gzip.decompress(body) if encoding == "gzip" else body
             attrs = string_attrs(raw, set())
             print(
-                "POST %s tenant=%s encoding=%s job=%s instance=%s site=%s env=%s role=%s up=%s cpu=%s target_attrs=%s disk_ids=%s"
+                "POST %s tenant=%s encoding=%s job=%s instance=%s site=%s env=%s role=%s up=%s cpu=%s target_attrs=%s disk_ids=%s%s"
                 % (
                     self.path,
                     tenant,
                     encoding,
-                    yn(("service.name", "host") in attrs),
+                    values(attrs, "service.name"),
                     yn(("service.instance.id", INSTANCE) in attrs),
                     yn(("site", "site-label-check") in attrs),
                     yn(("env", "env-label-check") in attrs),
@@ -98,6 +104,7 @@ class Sink(http.server.BaseHTTPRequestHandler):
                     yn(b"node_cpu_seconds_total" in raw),
                     yn(any(a in raw for a in (b"server.port", b"server.address", b"url.scheme"))),
                     yn(b"node_disk_info" in raw or b"node_disk_filesystem_info" in raw),
+                    "".join(" label.%s=%s" % (k, values(attrs, k)) for k in LABEL_KEYS),
                 ),
                 flush=True,
             )

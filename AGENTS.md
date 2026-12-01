@@ -6,7 +6,8 @@ Debian/Ubuntu amd64 server as two systemd units, and the collector pushes host m
 
 ## Repo map
 
-- `install.sh`: the whole tool (`install`, `status`, `uninstall`). Installed on servers as `/usr/local/bin/host-metrics`.
+- `install.sh`: the whole tool (`install`, `fetch`, `status`, `uninstall`). Installed on servers as
+  `/usr/local/bin/host-metrics`. GlueOps/codespaces runs `fetch` in its image build; slackbot runs `install` on each VM.
 - `hack/test.sh`: every check, in Docker: shellcheck, VERSION vs `.release-please-manifest.json`, then
   `tests/run-inside.sh` in a systemd container per distro (`tests/Dockerfile`), in parallel.
 - `tests/otlp-sink.py`: TLS stand-in for otel-http that the tests point the installer at.
@@ -39,8 +40,7 @@ Each distro's log is printed if it fails.
 `NODE_EXPORTER_*` and `OTELCOL_*` at the top of `install.sh`, bumped by hand (no Renovate). Take the sha256 of the
 linux-amd64 tarball from upstream's own checksum file: node_exporter's `sha256sums.txt`, otelcol's
 `otelcol_<version>_linux_amd64.tar.gz.sha256`. Then run `./hack/test.sh`: a wrong sha fails it (the installer checks
-every download), and a newer otelcol that rejects or warns about the config fails it too. Keep otelcol's version in
-step with GlueOps/codespaces (`developer-setup.sh`) where practical.
+every download), and a newer otelcol that rejects or warns about the config fails it too.
 
 ## Releases
 
@@ -72,17 +72,23 @@ Settled; reviewers shouldn't re-raise these.
 
 - **No authentication** on otel-http: anyone who knows the URL and tenant can push. Accepted, as for codespaces and
   cloudprober; keep the URL out of this repo.
-- **The node_exporter flags and collector config are copied from GlueOps/codespaces** (`developer-setup.sh`: the
-  `cde.conf` drop-in and `metrics.yaml`), not shared: its setup script must stay self-contained. Mirror collector or
-  filter changes by hand when they matter to both.
+- **This repo owns the node_exporter flags and collector config.** They started as a copy of GlueOps/codespaces'; codespace
+  VMs now run host-metrics itself (`fetch` at image build, `install --job cde-vm --label ...` at boot), so there's
+  nothing to mirror.
+- **`--job` and `--label`** exist so codespace VMs keep their series (`job="cde-vm"`, `region`, `image_tag`). Keys are
+  `^[a-z][a-z0-9_]{0,63}$`, values `VALUE_RE`, both single-quoted in `otelcol.yaml`; reserved keys are the ones the
+  collector, the endpoint or another flag sets. A repeated key takes its last value (like other flags), order is kept
+  as given (no sorting), and labels read back from the env file are re-validated. `HOST_METRICS_JOB` is written only
+  when not `host`.
+- **`fetch` refuses once a unit file exists**: it never restarts anything, so it must not swap binaries under running
+  units. It skips the systemd checks (image builds, plain containers).
 - **Upstream node_exporter, not the distro package**: same flags and version on every distro.
 - **node_exporter stays on 1.12.x until prometheus/node_exporter#3916 is fixed**: 1.13.0 stopped exporting TcpExt
   counters (`TCPMemoryPressures`, `TCPAbortOnTimeout`, ...) that the dashboard reads. `tests/run-inside.sh` checks them,
   so a bump that loses them fails.
 - **Port 9109** on 127.0.0.1, and an existing `prometheus-node-exporter` is never touched.
 - **One tenant for all these servers** (its name lives only in the platform's otel-http config); servers differ by
-  `instance` and the optional
-  site/env/role labels. Each tenant name takes one of the collector's 100 slots.
+  `instance`, the optional site/env/role labels and `--label`. Codespace VMs push under their own tenant. Each tenant name takes one of the collector's 100 slots.
 - **No disk-backed queue**: Thanos accepts samples only ~10 minutes out of order, so a long outage's data would be
   rejected anyway.
 - **amd64 Debian/Ubuntu with systemd only.**

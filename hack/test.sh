@@ -41,7 +41,7 @@ echo "== build the systemd images (parallel)"
 pids=()
 for d in "${DISTROS[@]}"; do
     name=${d%%=*} base=${d#*=}
-    docker build -q --build-arg "BASE=$base" -t "$run_id-$name" tests > "$logs/$name.build" 2>&1 &
+    docker build --progress=plain --build-arg "BASE=$base" -t "$run_id-$name" tests > "$logs/$name.build" 2>&1 &
     pids+=($!)
 done
 # Wait for every build before failing, or builds still running would tag images after cleanup.

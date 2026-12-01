@@ -4,9 +4,9 @@
 # getty on its tty1.
 ARG BASE
 FROM ${BASE}
-RUN apt-get update -qq \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-        systemd systemd-sysv dbus curl ca-certificates python3 openssl > /dev/null \
+RUN apt-get -o Acquire::Retries=5 update -qq \
+    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
+        systemd systemd-sysv dbus curl ca-certificates python3 openssl \
     && rm -rf /var/lib/apt/lists/* \
     && systemctl mask getty.target systemd-sysctl.service systemd-binfmt.service proc-sys-fs-binfmt_misc.automount
 STOPSIGNAL SIGRTMIN+3

@@ -28,7 +28,7 @@ name.
 <!-- x-release-please-start-version -->
 ```bash
 [ -z "${ZSH_VERSION:-}" ] || setopt interactivecomments
-HM_VERSION=v0.0.0
+HM_VERSION=v0.0.1
 HM_URL=https://<endpoint>/v1/metrics
 HM_TENANT=<tenant>
 # Optional: uncomment to set. Without HM_INSTANCE the instance is the hostname (hostname -s).

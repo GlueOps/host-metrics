@@ -9,7 +9,7 @@
 # README.md has the details. Everything runs inside main, called on the last line.
 set -euo pipefail
 
-VERSION="0.0.1" # x-release-please-version
+VERSION="0.0.2" # x-release-please-version
 
 # Not 1.13.x: it stopped exporting TcpExt counters the dashboard reads (prometheus/node_exporter#3916).
 NODE_EXPORTER_VERSION=1.12.1

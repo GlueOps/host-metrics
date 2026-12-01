@@ -55,7 +55,9 @@ jobs:
       - name: install.sh's VERSION is the tag
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: grep -qx "VERSION=\"${TAG#v}\" # x-release-please-version" install.sh
+        # A block scalar: on a plain one-line value YAML reads " #" as the start of a comment.
+        run: |
+          grep -qx "VERSION=\"${TAG#v}\" # x-release-please-version" install.sh
       - name: hack/test.sh
         run: ./hack/test.sh
 

@@ -1,4 +1,4 @@
-"""A stand-in for otel-http: prints one line per OTLP/HTTP POST it receives. Adapted from GlueOps/codespaces.
+"""A stand-in for otel-http: prints one line per OTLP/HTTP POST it receives.
 
   python3 otlp-sink.py PORT CERT KEY STATUS_FILE INSTANCE [LABEL_KEY,...]
 

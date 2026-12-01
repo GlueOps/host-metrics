@@ -234,7 +234,6 @@ render_otelcol_config() {
     done
     cat <<EOF
 # Written by host-metrics (https://github.com/GlueOps/host-metrics); re-running install overwrites it.
-# Adapted from GlueOps/codespaces (developer-setup.sh, metrics.yaml).
 receivers:
   prometheus:
     config:

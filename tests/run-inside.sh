@@ -168,8 +168,9 @@ for _ in $(seq 1 150); do
 done
 [ -n "$push" ] || fail "no push in 150s. Sink: $(cat "$SINK/log"). otelcol: $(journalctl -u $OC_UNIT --no-pager | tail -n 20)"
 for want in "POST /v1/metrics" "tenant=test-tenant" "encoding=gzip" "job=test-job " "instance=yes" "site=yes" "env=yes" \
-    "role=yes" "up=yes" "target_attrs=no" "disk_ids=no" "label.region=region-check" "label.image_tag=img-1.2"; do
-    grep -qF -- "$want" <<< "$push" || fail "push isn't $want: $push"
+    "role=yes" "up=yes" "target_attrs=no" "disk_ids=no" "label.region=region-check " "label.image_tag=img-1.2 "; do
+    # The trailing space anchors a value, so a second value for the same key (",x") fails.
+    grep -qF -- "$want" <<< "$push " || fail "push isn't $want: $push"
 done
 ok "$push"
 warn=$(journalctl -u $OC_UNIT -p warning --no-pager -q || true)
